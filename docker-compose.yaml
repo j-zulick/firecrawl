@@ -171,7 +171,8 @@ services:
     logging: *small-logging
 
   rabbitmq:
-    image: rabbitmq:3-management
+    # 4.4 is supported until July 2027. A new container starts with empty queues; NuQ declares them again and jobs live in Postgres.
+    image: rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
     restart: unless-stopped
     networks:
       - backend
