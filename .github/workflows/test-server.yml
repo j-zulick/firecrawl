@@ -690,7 +690,7 @@ jobs:
 
   nuq-fdb-core:
     name: NuQ FoundationDB core tests
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04 # the fork has no Blacksmith runners
     services:
       redis:
         image: redis

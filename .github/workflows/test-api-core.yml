@@ -18,7 +18,7 @@ concurrency:
 jobs:
   core-unit:
     name: Core unit tests
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04 # the fork has no Blacksmith runners
     env:
       USE_GO_MARKDOWN_PARSER: true
     steps:
