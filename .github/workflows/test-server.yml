@@ -691,6 +691,8 @@ jobs:
   nuq-fdb-core:
     name: NuQ FoundationDB core tests
     runs-on: ubuntu-24.04 # the fork has no Blacksmith runners
+    permissions:
+      contents: read
     services:
       redis:
         image: redis
@@ -700,6 +702,8 @@ jobs:
       FDB_VERSION: 7.3.63
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4
         with:
