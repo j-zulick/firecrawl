@@ -4,13 +4,18 @@ on:
   pull_request:
     paths:
       - '.github/workflows/verify-selfhost-smoke.yml'
+      - 'apps/api/pnpm-lock.yaml'
+      - 'apps/api/pnpm-workspace.yaml'
+      - 'apps/api/Dockerfile'
+      - 'ops/*.sh'
+      - 'ops/*.cjs'
 permissions:
   contents: read
 jobs:
   local-smoke:
     if: github.repository == 'j-zulick/firecrawl'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     env:
       COMPOSE_PROJECT_NAME: fork-smoke
       COMPOSE_PROFILES: bundled-redis
@@ -29,10 +34,36 @@ jobs:
         run: |
           docker compose up --no-build --wait --wait-timeout 180
           bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+      - name: List the packages inside the new api image
+        run: |
+          docker tag "$COMPOSE_PROJECT_NAME-api:latest" api:new
+          docker run --rm -i --network none --entrypoint node api:new - < ops/list-packages.cjs > packages-api-new.txt
+          docker run --rm -i --network none --entrypoint node "$COMPOSE_PROJECT_NAME-playwright-service:latest" - < ops/list-packages.cjs > packages-playwright-service.txt
+          bash ops/check-image-packages.sh packages-api-new.txt apps/api/pnpm-lock.yaml
+      - name: Build the api image of the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --depth 1 origin "$BASE_SHA"
+          git worktree add ../base "$BASE_SHA"
+          docker build -t api:old ../base/apps/api
+          docker run --rm -i --network none --entrypoint node api:old - < ops/list-packages.cjs > packages-api-old.txt
+          bash ops/check-image-packages.sh packages-api-old.txt ../base/apps/api/pnpm-lock.yaml
+          diff packages-api-old.txt packages-api-new.txt || true
+      - name: Run the new and the old api image in turn, three times each
+        if: github.event_name == 'pull_request'
+        run: bash ops/compare-api-images.sh api:old api:new
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: packages
+          path: packages-*.txt
       - name: Record the final sandbox state
         if: always()
         run: |
           docker compose ps -a
+          docker compose logs --no-color --tail 200 api
           df -h /
           docker system df
           docker compose down --volumes --remove-orphans

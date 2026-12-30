@@ -37,11 +37,12 @@ split() { RESP_BODY=$(sed '$d' <<< "$1"); RESP_CODE=$(tail -n1 <<< "$1"); }
 split "$(req GET /)"
 if [[ $RESP_CODE == 200 ]]; then pass "GET / (api up)"; else fail "GET /" "HTTP $RESP_CODE"; fi
 
-# 2. v1 scrape (legacy contract still used by older clients)
+# 2. v1 addresses are switched off since 2026-12-10 (src/lib/deprecations.ts)
 split "$(req POST /v1/scrape "{\"url\":\"$URL\",\"formats\":[\"markdown\"]}")"
-md=$(jq -r '.data.markdown // empty' <<< "$RESP_BODY" 2>/dev/null)
-if [[ $RESP_CODE == 200 && -n $md ]]; then pass "POST /v1/scrape markdown (${#md} chars)"
-else fail "POST /v1/scrape" "HTTP $RESP_CODE $(head -c 300 <<< "$RESP_BODY")"; fi
+code=$(jq -r '.code // empty' <<< "$RESP_BODY" 2>/dev/null)
+new=$(jq -r '.replacement // empty' <<< "$RESP_BODY" 2>/dev/null)
+if [[ $RESP_CODE == 410 && $code == ENDPOINT_REMOVED && $new == /v2/scrape ]]; then pass "POST /v1/scrape answers 410 and names /v2/scrape"
+else fail "POST /v1/scrape" "expected 410, got HTTP $RESP_CODE $(head -c 300 <<< "$RESP_BODY")"; fi
 
 # 3. v2 scrape with markdown + links + rendered (playwright) path
 split "$(req POST /v2/scrape "{\"url\":\"$URL\",\"formats\":[\"markdown\",\"links\"],\"waitFor\":500}")"
