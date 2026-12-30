@@ -10,6 +10,9 @@ A browser crash or a surge of rendering jobs can consume the memory needed by se
 | `apps/playwright-service-ts` | Relaunches Chromium if it dies, single-flight so concurrent requests share one relaunch. |
 | `apps/api` `/map` | Self-hosted link discovery: without fire-engine, `/map` returned nothing for sites with no sitemap. It now adds links from the start page (plus up to 2 more same-site pages) and a SearXNG `site:` query when `SEARXNG_ENDPOINT` is set. Knobs: `MAP_SELFHOST_DISCOVERY` (default `true`), `MAP_SELFHOST_DISCOVERY_MAX_PAGES` (default `3`). |
 | `ops/selfhost-smoke.sh` | End-to-end smoke test of a deployment. |
+| `ops/list-packages.cjs` | Read-only list of the Node packages inside an image. |
+| `ops/check-image-packages.sh` | Fails when such a list holds a version the lock file does not name. |
+| `ops/compare-api-images.sh` | Runs a new and an old `api` image in turn on one stack: smoke test, WebSocket check, start-up errors, memory. |
 
 ## Komodo environment
 
@@ -70,14 +73,14 @@ The upstream architecture changed between the old base and now:
   harness that starts the API and all workers as child processes.
 - Jobs go through **NuQ**: two new containers, `rabbitmq` and `nuq-postgres`.
   Redis is still used (rate limits, caches, crawl state).
-- `/v1/*` endpoints are kept, and `/v2/*` is the current API. The smoke test
+- `/v1/*` addresses switched themselves off on 2026-12-10 (HTTP 410), `/v2/*` is the current API. The smoke test
   covers both.
 
 ### Build and verify an isolated deployment
 
 1. Record the current Git revision, Compose project name, image IDs and queue database backup before an upgrade. Use a separate test project with its own database, cache, volumes and available loopback port. Put the required settings in that project's environment.
 2. Check out the candidate revision in the stack's build directory. If Komodo's stack has builds disabled, run `docker compose build api playwright-service` there **using the configured project name**, then run DeployStack. Check both the revision Komodo reports and the image IDs of the actual running containers. A successful deployment can still be serving an older local image.
-3. From the checkout, run the smoke script against the isolated instance with Bash, curl and jq. The checked-in Compose default port is 3002. The script submits a two-page crawl and a two-URL batch to a scraper-test site. It checks v1 and v2 scrape responses, map results, completed jobs and rejection of an invalid URL. Set `SMOKE_SEARCH=1` only for an instance with search configured.
+3. From the checkout, run the smoke script against the isolated instance with Bash, curl and jq. The checked-in Compose default port is 3002. The script submits a two-page crawl and a two-URL batch to a scraper-test site. It checks that the v1 address answers 410, the v2 scrape response, map results, completed jobs and rejection of an invalid URL. Set `SMOKE_SEARCH=1` only for an instance with search configured.
 
    ```sh
    git rev-parse HEAD
@@ -148,6 +151,24 @@ Use the same isolated deployment checks above. In this variant, set `STACK_CHECK
    longer `worker`.
 
 ### Rollback
+
+For a change that only rebuilds `api`: tag the image of the running container before the build, with the date, and go back by giving that image its name again.
+
+```bash
+# before the build, once; a tag that exists already is never moved
+OLD="$COMPOSE_PROJECT_NAME-api:before-2026-12-30"
+RUNNING=$(docker inspect --format '{{.Image}}' "$(docker ps -q \
+  --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+  --filter 'label=com.docker.compose.service=api')")
+docker image inspect "$OLD" >/dev/null 2>&1 || docker tag "$RUNNING" "$OLD"
+docker image inspect --format '{{.Id}}' "$OLD"   # must equal $RUNNING before the build
+# the way back
+docker tag "$OLD" "$COMPOSE_PROJECT_NAME-api:latest"
+```
+
+Then recreate `api` from it and run the smoke test. `docker image prune -a` deletes a tagged image that no container uses, so check that no such clean-up is scheduled and that the tag still exists just before the deploy. Revert the pull request as well, or the next build brings the new version again.
+
+For everything else:
 
 Restore the last verified checkout and corresponding images, then redeploy using the same Compose project, existing queue data and compatible configuration. Verify database compatibility before switching between queue architectures. Repeat the version, container and smoke checks. Preserve the failed deployment record for diagnosis.
 

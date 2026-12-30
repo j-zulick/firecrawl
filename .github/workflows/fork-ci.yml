@@ -32,8 +32,8 @@ jobs:
           fi
       - name: Shell scripts
         run: |
-          bash -n ops/selfhost-smoke.sh
-          shellcheck ops/selfhost-smoke.sh
+          for f in ops/*.sh; do bash -n "$f"; done
+          shellcheck ops/*.sh
 
   playwright-service:
     name: playwright-service build + tests
