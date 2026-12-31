@@ -1,4 +1,4 @@
-FROM node:22.23.5-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -14,12 +14,16 @@ COPY . .
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright
 
-# Install Playwright dependencies
-RUN pnpm exec playwright install chromium --with-deps
+# Install the system updates the base image does not have yet, then Chromium and what it needs
+RUN apt-get update && apt-get upgrade -y \
+  && pnpm exec playwright install chromium --with-deps \
+  && rm -rf /var/lib/apt/lists/*
 
 RUN pnpm run build
 
-RUN chown -R node:node /usr/src/app \
+# npm is not used at run time (pnpm comes from corepack); its bundled packages have open advisories.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+  && chown -R node:node /usr/src/app \
   && chmod -R a+rX /usr/local/share/playwright
 
 ARG PORT

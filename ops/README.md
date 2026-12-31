@@ -10,6 +10,7 @@ A browser crash or a surge of rendering jobs can consume the memory needed by se
 | `apps/playwright-service-ts` | Relaunches Chromium if it dies, single-flight so concurrent requests share one relaunch. |
 | `apps/api` `/map` | Self-hosted link discovery: without fire-engine, `/map` returned nothing for sites with no sitemap. It now adds links from the start page (plus up to 2 more same-site pages) and a SearXNG `site:` query when `SEARXNG_ENDPOINT` is set. Knobs: `MAP_SELFHOST_DISCOVERY` (default `true`), `MAP_SELFHOST_DISCOVERY_MAX_PAGES` (default `3`). |
 | `ops/selfhost-smoke.sh` | End-to-end smoke test of a deployment. |
+| `ops/check-runtime-images.sh` | Checks node, waiting Debian updates and the browser version in the `api` and `playwright-service` images, and renders one page. |
 | `ops/list-packages.cjs` | Read-only list of the Node packages inside an image. |
 | `ops/check-image-packages.sh` | Fails when such a list holds a version the lock file does not name. |
 | `ops/compare-api-images.sh` | Runs a new and an old `api` image in turn on one stack: smoke test, WebSocket check, start-up errors, memory. |

@@ -7,6 +7,7 @@ on:
       - 'apps/api/pnpm-lock.yaml'
       - 'apps/api/pnpm-workspace.yaml'
       - 'apps/api/Dockerfile'
+      - 'apps/playwright-service-ts/**'
       - 'ops/*.sh'
       - 'ops/*.cjs'
 permissions:
@@ -34,6 +35,8 @@ jobs:
         run: |
           docker compose up --no-build --wait --wait-timeout 180
           bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+      - name: Check node, Debian updates and the browser in both images
+        run: bash ops/check-runtime-images.sh "$COMPOSE_PROJECT_NAME-api:latest" "$COMPOSE_PROJECT_NAME-playwright-service:latest" "${COMPOSE_PROJECT_NAME}_backend"
       - name: List the packages inside the new api image
         run: |
           docker tag "$COMPOSE_PROJECT_NAME-api:latest" api:new
