@@ -18,7 +18,7 @@ for pair in "$api|apps/api/Dockerfile" "$browser|apps/playwright-service-ts/Dock
   if [[ -n $want && $got == "$want" ]]; then ok "$image: node $got"; else no "$image: node $got, the Dockerfile names ${want:-nothing}"; fi
   if docker run --rm --network none --entrypoint sh "$image" -c 'command -v npm npx || ls -d /usr/local/lib/node_modules/npm' >/dev/null 2>&1
   then no "$image: npm is still there"; else ok "$image: no npm"; fi
-  if ! out=$(docker run --rm --user 0 --entrypoint sh "$image" -c 'apt-get update -qq && apt-get -s upgrade'); then no "$image: the Debian updates could not be read"; continue; fi
+  if ! out=$(docker run --rm --user 0 --entrypoint sh "$image" -c 'apt-get -o APT::Update::Error-Mode=any update -qq && apt-get -s dist-upgrade'); then no "$image: the Debian updates could not be read"; continue; fi
   waiting=$(grep '^Inst ' <<< "$out" || true)
   if [[ -z $waiting ]]; then ok "$image: no Debian update is waiting"; else no "$image: updates are waiting: $(awk '{print $2}' <<< "$waiting" | tr '\n' ' ')"; fi
 done

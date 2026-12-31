@@ -15,7 +15,7 @@ COPY . .
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright
 
 # Install the system updates the base image does not have yet, then Chromium and what it needs
-RUN apt-get update && apt-get upgrade -y \
+RUN apt-get -o APT::Update::Error-Mode=any update && apt-get upgrade -y \
   && pnpm exec playwright install chromium --with-deps \
   && rm -rf /var/lib/apt/lists/*
 
@@ -33,4 +33,4 @@ EXPOSE ${PORT}
 
 USER node
 
-CMD [ "pnpm", "start" ]
+CMD [ "node", "dist/api.js" ]

@@ -74,7 +74,7 @@ FROM base AS runtime
 
 # Install runtime dependencies, and the system updates the base image does not have yet.
 # npm is not used at run time (pnpm comes from corepack); its bundled packages have open advisories.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y \
+RUN apt-get -o APT::Update::Error-Mode=any update && apt-get upgrade -y && apt-get install -y \
     git \
     procps \
     curl \

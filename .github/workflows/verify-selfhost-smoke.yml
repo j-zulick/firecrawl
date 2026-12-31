@@ -30,7 +30,7 @@ jobs:
         run: |
           df -h /
           docker compose config --quiet
-          docker compose build nuq-postgres playwright-service api
+          docker compose --progress quiet build nuq-postgres playwright-service api
       - name: Start local services and test both API versions
         run: |
           docker compose up --no-build --wait --wait-timeout 180
