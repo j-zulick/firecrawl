@@ -1,0 +1,102 @@
+# Builds and tests the api and browser images of one reviewed commit on a free GitHub runner, for servers that have too
+# little memory to build them. Files of a run in a public repository can be downloaded by others. So nothing is kept
+# unless UPLOAD is "yes", and then only as one locked file for 7 days: its random password is locked with a public key
+# whose other half never leaves the owner's machine. This file lives only on the branch build/images; main stays as it is.
+name: Build the api and browser images of one commit
+on:
+  push:
+    branches: [build/images]
+permissions:
+  contents: read
+jobs:
+  images:
+    if: github.repository == 'j-zulick/firecrawl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash      # with pipefail
+    env:
+      SHA: "7cd530db13e20ba919e50ddbe8739622503a60fe"
+      COMPOSE_PROJECT_NAME: fork-image
+      COMPOSE_PROFILES: bundled-redis
+      COMPOSE_PARALLEL_LIMIT: 1
+      REDIS_URL: redis://redis:6379
+      POSTGRES_PASSWORD: disposable-ci-only
+      SMOKE_TIMEOUT: 90
+      UPLOAD: "no"       # "yes" only after the owner agreed to keep the locked file with this public run
+      PUBLIC_KEY: |
+        -----BEGIN PUBLIC KEY-----
+        MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA02qzLnnCUeyttCwj68Q8
+        gK5c9qo2Tgja/jHNZhrsYHf3PVK1h/nzogpyyuPjgiL/oCbYh9dx9lyzJVi2x2KI
+        u9m117AXHYRKRLH+fSO5QlE47xovMh9s5XJmKva5f87XRKZkJsO8epuoEEUrO+R9
+        t5otTSlYuxbNGsm/RO7v6/+ljQBNDEHkinyFKgBWwJCIAObf08b4TY69l0agpiPY
+        CAv+WgrCQmCM5QV0YTNlKnctuFQ0A1iRGCbd+xX+R8S2ffRiMaTUHe8le59WBqPc
+        cLXacUTcIfv4x7tbb/Uap3iTv20t7D0b1V9wRs/VRXY/AI8HhzSlqUatc+yFKNEs
+        W/kPd5lY2YgrzPi3ARZ/00Jr0gbOo+IKN1EwIWhm1cQaa58kNeLQT3alXWgrsY+x
+        LCwnZOsYsJkbdzPTH9EmhAZY3NIy7OpRX40rb2iLW3QlFLBtDNSq3uYzHcEeR3iB
+        W0C8gekvCA+0/B/D7cnVcEVmp9DlC8Ukhvqd1kTcZnFbAgMBAAE=
+        -----END PUBLIC KEY-----
+    steps:
+      - name: The key is there, or nothing is to be uploaded
+        run: |
+          [ "$UPLOAD" = no ] || printf '%s' "$PUBLIC_KEY" | openssl pkey -pubin -noout
+          echo "API=firecrawl-api-build:${SHA:0:8}" >> "$GITHUB_ENV"
+          echo "BROWSER=firecrawl-playwright-service-build:${SHA:0:8}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: "7cd530db13e20ba919e50ddbe8739622503a60fe"
+          persist-credentials: false
+      - name: Build from exactly that commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          docker compose --progress quiet build nuq-postgres
+          docker compose --progress quiet build --no-cache --pull playwright-service
+          docker compose --progress quiet build --no-cache --pull --build-arg GIT_SHA="$SHA" api
+          docker tag "$COMPOSE_PROJECT_NAME-api:latest" "$API"
+          docker tag "$COMPOSE_PROJECT_NAME-playwright-service:latest" "$BROWSER"
+      - name: Write down what is inside each image
+        run: |
+          test "$(docker run --rm --network none --entrypoint cat "$API" /app/BUILD_SHA)" = "$SHA"
+          mkdir out
+          for s in api playwright-service; do
+            i=$API; [ $s = api ] || i=$BROWSER
+            docker run --rm -i --network none --entrypoint node "$i" - < ops/list-packages.cjs > out/$s-node.txt
+            docker run --rm --network none --entrypoint sh "$i" -c 'node --version; dpkg-query -W' > out/$s-system.txt
+            test "$(wc -l < out/$s-system.txt)" -gt 50
+          done
+          bash ops/check-image-packages.sh out/api-node.txt apps/api/pnpm-lock.yaml
+      - name: Run these images and test them
+        run: |
+          docker compose up --no-build --wait --wait-timeout 180
+          for s in api playwright-service; do
+            i=$API; [ $s = api ] || i=$BROWSER
+            test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q $s)")" = "$(docker image inspect -f '{{.Id}}' "$i")"
+          done
+          bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+          bash ops/check-runtime-images.sh "$API" "$BROWSER" "${COMPOSE_PROJECT_NAME}_backend"
+          docker compose down --volumes --remove-orphans
+      - name: Save both images as one file
+        run: |
+          docker save "$API" "$BROWSER" | gzip -6 > out/images.tar.gz
+          docker image inspect -f 'id {{.Id}} platform {{.Os}}/{{.Architecture}} bytes {{.Size}}' "$API" "$BROWSER" | tee out/image.txt
+          (cd out && sha256sum api-node.txt api-system.txt image.txt images.tar.gz playwright-service-node.txt playwright-service-system.txt | tee SHA256SUMS)
+          ls -l out; df -h /
+      - name: Lock everything into one file
+        if: env.UPLOAD == 'yes'
+        run: |
+          umask 077; mkdir locked
+          printf '%s' "$PUBLIC_KEY" > public.pem; openssl rand -hex 32 > password
+          openssl pkeyutl -encrypt -pubin -inkey public.pem -pkeyopt rsa_padding_mode:oaep -in password -out locked/password.locked
+          tar -C out -cf - . | openssl enc -aes-256-ctr -pbkdf2 -iter 100000 -md sha256 -pass file:password -out locked/images.locked
+          rm -r password out
+          if tar -tf locked/images.locked >/dev/null 2>&1; then echo "the file is not locked"; exit 1; fi
+          sha256sum locked/*; ls -l locked
+      - if: env.UPLOAD == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: images
+          path: locked/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
