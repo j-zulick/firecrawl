@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22.23.5-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS base
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -72,12 +72,14 @@ RUN pnpm prune --prod --ignore-scripts
 # Runtime stage
 FROM base AS runtime
 
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y \
+# Install runtime dependencies, and the system updates the base image does not have yet.
+# npm is not used at run time (pnpm comes from corepack); its bundled packages have open advisories.
+RUN apt-get -o APT::Update::Error-Mode=any update && apt-get upgrade -y && apt-get install -y \
     git \
     procps \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # FoundationDB client library (libfdb_c + fdbcli)
 ARG FDB_VERSION=7.3.63
