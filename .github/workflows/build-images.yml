@@ -24,7 +24,7 @@ jobs:
       REDIS_URL: redis://redis:6379
       POSTGRES_PASSWORD: disposable-ci-only
       SMOKE_TIMEOUT: 90
-      UPLOAD: "no"       # "yes" only after the owner agreed to keep the locked file with this public run
+      UPLOAD: "yes"      # "yes" only after the owner agreed to keep the locked file with this public run
       PUBLIC_KEY: |
         -----BEGIN PUBLIC KEY-----
         MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA02qzLnnCUeyttCwj68Q8
