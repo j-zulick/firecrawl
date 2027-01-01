@@ -1,0 +1,75 @@
+# Builds the queue database image (apps/nuq-postgres) of one reviewed commit on a free GitHub runner and tests what a server
+# visit would do: save the queue, prove the restore on a copy without network, start the new image on the old data, and go back.
+# Nothing is kept unless UPLOAD is "yes", and then only as one locked file for 7 days. Lives only on the branch build/db-image.
+name: Build the database image of one commit
+on:
+  push:
+    branches: [build/db-image]
+permissions:
+  contents: read
+jobs:
+  image:
+    if: github.repository == 'j-zulick/firecrawl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash      # with pipefail
+    env:
+      SHA: "7cd530db13e20ba919e50ddbe8739622503a60fe"
+      COMPOSE_PROJECT_NAME: fork-db
+      COMPOSE_PROFILES: bundled-redis
+      REDIS_URL: redis://redis:6379
+      POSTGRES_PASSWORD: disposable-ci-only
+      SMOKE_TIMEOUT: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: "7cd530db13e20ba919e50ddbe8739622503a60fe"
+          persist-credentials: false
+      - name: Build the new image, and an older one to come from
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          docker build -q --pull --no-cache -t db:new apps/nuq-postgres
+          sed 's/^FROM postgres:.*/FROM postgres:17.11/' apps/nuq-postgres/Dockerfile > /tmp/old.Dockerfile
+          grep -qx 'FROM postgres:17.11' /tmp/old.Dockerfile
+          docker build -q --pull -t db:old -f /tmp/old.Dockerfile apps/nuq-postgres
+          for i in old new; do docker run --rm --network none --entrypoint sh db:$i -c 'postgres --version; dpkg-query -W postgresql-17-cron libc6 | cut -f1'; done
+          out=$(docker run --rm --user 0 --entrypoint sh db:new -c 'apt-get -o APT::Update::Error-Mode=any update -qq && apt-get -s dist-upgrade')
+          waiting=$(grep -c '^Inst ' <<< "$out" || true); echo "Debian updates waiting in the new image: $waiting"; test "$waiting" = 0
+          docker run --rm --network none --entrypoint sh db:new -c 'dpkg-query -W' | wc -l
+      - name: Start Firecrawl with the older database image
+        run: |
+          docker compose --progress quiet build playwright-service api
+          docker tag db:old "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
+          docker compose up --no-build --wait --wait-timeout 180
+          bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+      - name: Save the queue and prove the restore on a copy without network
+        run: |
+          D="$COMPOSE_PROJECT_NAME-nuq-postgres-1"
+          docker exec "$D" pg_dump -U postgres -d postgres -Fc --schema=nuq > /tmp/nuq.dump; ls -l /tmp/nuq.dump
+          docker run -d --name copy --network none --memory 512m -e POSTGRES_PASSWORD=x db:new postgres -c shared_buffers=64MB -c cron.launch_active_jobs=off >/dev/null
+          for _ in $(seq 60); do docker exec copy pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          docker exec copy createdb -U postgres -T template0 proof
+          docker exec -i copy pg_restore -U postgres -d proof --exit-on-error < /tmp/nuq.dump
+          docker exec copy pg_restore --version
+          for t in queue_scrape queue_scrape_backlog queue_crawl_finished group_crawl; do
+            a=$(docker exec -i copy pg_restore -f - -a -n nuq -t $t < /tmp/nuq.dump | awk '/^COPY /{c=1;next} /^\\\.$/{c=0} c{n++} END{print n+0}')
+            b=$(docker exec copy psql -U postgres -d proof -Atqc "select count(*) from nuq.$t"); echo "$t: $a in the file, $b restored"; test "$a" = "$b"
+          done
+          docker rm -fv copy >/dev/null
+      - name: The new image on the same data, api untouched
+        run: |
+          D="$COMPOSE_PROJECT_NAME-nuq-postgres-1"; A="$COMPOSE_PROJECT_NAME-api-1"
+          facts() { docker inspect -f '{{.Name}} {{.Id}} {{.Image}} {{.RestartCount}} {{range .Mounts}}{{.Name}}{{end}}' "$D" "$A"; docker exec "$D" psql -U postgres -Atqc "select version()" -c "select 'cron jobs', count(*) from cron.job" -c "select 'crawls', count(*) from nuq.group_crawl"; }
+          facts; docker tag db:new "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
+          docker compose up -d --no-build --wait --wait-timeout 120 nuq-postgres; facts
+          docker logs "$D" 2>&1 | grep -iE 'error|fatal|skipping|ready|collation' | tail; sleep 5
+          bash ops/selfhost-smoke.sh http://127.0.0.1:3002 || { echo "NEEDS AN API RESTART"; docker logs --tail 30 "$A"; docker restart "$A"; sleep 60; bash ops/selfhost-smoke.sh http://127.0.0.1:3002; }
+      - name: And back to the older image
+        run: |
+          docker tag db:old "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
+          docker compose up -d --no-build --wait --wait-timeout 120 nuq-postgres; sleep 5
+          docker exec "$COMPOSE_PROJECT_NAME-nuq-postgres-1" psql -U postgres -Atqc "select version()" -c "select 'crawls', count(*) from nuq.group_crawl"
+          bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+          docker inspect -f '{{.Name}} restarts {{.RestartCount}}' "$COMPOSE_PROJECT_NAME-api-1"
