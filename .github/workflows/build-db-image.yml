@@ -58,18 +58,26 @@ jobs:
             b=$(docker exec copy psql -U postgres -d proof -Atqc "select count(*) from nuq.$t"); echo "$t: $a in the file, $b restored"; test "$a" = "$b"
           done
           docker rm -fv copy >/dev/null
-      - name: The new image on the same data, api untouched
+      # The api ends by itself when its database goes away (run 53212964689). So: database first, then a planned restart of the api.
+      - name: The new image on the same data, and back to the older one
         run: |
           D="$COMPOSE_PROJECT_NAME-nuq-postgres-1"; A="$COMPOSE_PROJECT_NAME-api-1"
-          facts() { docker inspect -f '{{.Name}} {{.Id}} {{.Image}} {{.RestartCount}} {{range .Mounts}}{{.Name}}{{end}}' "$D" "$A"; docker exec "$D" psql -U postgres -Atqc "select version()" -c "select 'cron jobs', count(*) from cron.job" -c "select 'crawls', count(*) from nuq.group_crawl"; }
-          facts; docker tag db:new "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
-          docker compose up -d --no-build --wait --wait-timeout 120 nuq-postgres; facts
-          docker logs "$D" 2>&1 | grep -iE 'error|fatal|skipping|ready|collation' | tail; sleep 5
-          bash ops/selfhost-smoke.sh http://127.0.0.1:3002 || { echo "NEEDS AN API RESTART"; docker logs --tail 30 "$A"; docker restart "$A"; sleep 60; bash ops/selfhost-smoke.sh http://127.0.0.1:3002; }
-      - name: And back to the older image
-        run: |
-          docker tag db:old "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
-          docker compose up -d --no-build --wait --wait-timeout 120 nuq-postgres; sleep 5
-          docker exec "$COMPOSE_PROJECT_NAME-nuq-postgres-1" psql -U postgres -Atqc "select version()" -c "select 'crawls', count(*) from nuq.group_crawl"
-          bash ops/selfhost-smoke.sh http://127.0.0.1:3002
-          docker inspect -f '{{.Name}} restarts {{.RestartCount}}' "$COMPOSE_PROJECT_NAME-api-1"
+          v=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$D"); n=$(docker exec "$D" psql -U postgres -Atqc "select count(*) from nuq.group_crawl")
+          others() { docker inspect -f '{{.Id}}' "$COMPOSE_PROJECT_NAME-playwright-service-1" "$COMPOSE_PROJECT_NAME-rabbitmq-1" "$COMPOSE_PROJECT_NAME-redis-1" "$A"; }
+          before=$(others)
+          for i in new old new; do
+            docker tag db:$i "$COMPOSE_PROJECT_NAME-nuq-postgres:latest"
+            docker compose up -d --no-build nuq-postgres 2>&1 | grep -v variable
+            for _ in $(seq 30); do sleep 5; [ "$(docker inspect -f '{{.State.Health.Status}}' "$D")" = healthy ] && break; done
+            docker restart -t 30 "$A" >/dev/null; sleep 20
+            for _ in $(seq 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$A")" = healthy ] && break; sleep 10; done
+            echo "db:$i: api $(docker inspect -f '{{.State.Health.Status}}, restarts {{.RestartCount}}' "$A")"
+            test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
+            test "$(docker inspect -f '{{.Image}}' "$D")" = "$(docker image inspect -f '{{.Id}}' db:$i)"
+            test "$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$D")" = "$v"
+            test "$(docker exec "$D" psql -U postgres -Atqc "select count(*) from nuq.group_crawl")" -ge "$n"
+            test "$(others)" = "$before"
+            bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+            test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
+          done
+          echo "CHANGE, UNDO AND CHANGE AGAIN OK"
