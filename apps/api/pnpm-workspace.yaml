@@ -43,7 +43,8 @@ overrides:
   # 9.x to 14.0.5 is affected. Exact 14.0.9 cannot resolve to 15.x.
   "glob@>=9.0.0 <14.0.9": "14.0.9"
   "js-yaml@>=3.0.0 <3.15.2": "3.15.2"
-  "js-yaml@>=4.0.0 <4.3.2": "4.3.2"
+  # GHSA-2xrw-5p2q-h55j: fixed in 4.3.3 (build tool only).
+  "js-yaml@>=4.0.0 <4.3.3": "4.3.3"
   # GHSA-6pq8-jhm2-2vcw: fixed in 6.16.1. Bounded <7.0.0.
   "qs@<6.16.1": ">=6.16.1 <7.0.0"
   # GHSA-g3hv-75wg-m249 / GHSA-cf2h-pxjq-68xw / GHSA-c859-jr93-m5j4 /
@@ -61,8 +62,9 @@ overrides:
   # pin the 1.x line only. Exact 1.22.0 cannot resolve to 2.x.
   "axios@>=1.0.0 <1.22.0": "1.22.0"
   # GHSA-m9gg-hp2v-232j / GHSA-f596-whhp-79r4: pin the 1.x line only.
-  # Exact 1.14.5 cannot resolve to 2.x.
-  "@grpc/grpc-js@>=1.14.0 <2.0.0": "1.14.5"
+  # GHSA-f596-whhp-79r4: fixed in 1.14.6.
+  # Exact 1.14.6 cannot resolve to 2.x.
+  "@grpc/grpc-js@>=1.14.0 <2.0.0": "1.14.6"
   "picomatch@<4.0.4": ">=4.0.4"
   "yaml@<2.8.3": ">=2.8.3"
   # GHSA-r4xh-jqrq-34v2: pin the 1.x line only. Exact 1.9.0 cannot
@@ -81,9 +83,9 @@ overrides:
   "brace-expansion@>=5.0.0 <5.0.12": "5.0.12"
   "postcss@>=8.0.0 <8.5.26": "8.5.26"
   "nanoid@>=3.0.0 <3.3.18": "3.3.18"
-  # GHSA-37g9-w4hg-h9qr: fixed in 7.5.14 and 8.23.0.
-  "ws@>=7.0.0 <7.5.14": "7.5.14"
-  "ws@>=8.0.0 <8.23.0": "8.23.0"
+  # GHSA-37g9-w4hg-h9qr: fixed in 7.5.14 and 8.23.0. Later high advisories: fixed in 7.5.16 and 8.23.4.
+  "ws@>=7.0.0 <7.5.16": "7.5.16"
+  "ws@>=8.0.0 <8.23.4": "8.23.4"
   "form-data@>=2.0.0 <2.5.6": "2.5.6"
   "form-data@>=3.0.0 <3.0.5": "3.0.5"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
