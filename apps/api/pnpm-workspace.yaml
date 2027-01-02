@@ -86,6 +86,11 @@ overrides:
   # GHSA-37g9-w4hg-h9qr: fixed in 7.5.14 and 8.23.0. Later high advisories: fixed in 7.5.16 and 8.23.4.
   "ws@>=7.0.0 <7.5.16": "7.5.16"
   "ws@>=8.0.0 <8.23.4": "8.23.4"
+  # GHSA-42h4-gpjh-8xhf / GHSA-67qx-9g9r-35qr and four moderate ones: fixed
+  # in 4.0.3. cheerio wants 3.x and needs six checks that 4.x no longer
+  # exports; patches/domutils@4.1.2.patch adds them. Remove the override, the
+  # patch and domutils.test.ts once cheerio uses a fixed domutils itself.
+  "domutils": "4.1.2"
   "form-data@>=2.0.0 <2.5.6": "2.5.6"
   "form-data@>=3.0.0 <3.0.5": "3.0.5"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
@@ -133,6 +138,7 @@ overrides:
   # GHSA-rfgr-cjwv-66j6: fixed in 7.8.6.
   "semver@>=7.0.0 <7.8.6": "7.8.6"
 patchedDependencies:
+  "domutils@4.1.2": "patches/domutils@4.1.2.patch"
   "node-fetch@2.7.0": "patches/node-fetch@2.7.0.patch"
 allowBuilds:
   "@mendable/firecrawl-rs": true
