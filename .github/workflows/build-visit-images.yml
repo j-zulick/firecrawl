@@ -18,14 +18,14 @@ jobs:
       run:
         shell: bash      # with pipefail
     env:
-      SHA: "775d907d4a689e69c559683d207a88a48acb2765"
+      SHA: "b35390cf2d468856353c80561afaea6eac04ed41"
       COMPOSE_PROJECT_NAME: fork-visit
       COMPOSE_PROFILES: bundled-redis
       COMPOSE_PARALLEL_LIMIT: 1
       REDIS_URL: redis://redis:6379
       POSTGRES_PASSWORD: disposable-ci-only
       SMOKE_TIMEOUT: 90
-      UPLOAD: "yes"       # "yes" only after the owner agreed to keep the locked file with this public run
+      UPLOAD: "no"       # "yes" only after the owner agreed to keep the locked file with this public run
       PUBLIC_KEY: |
         -----BEGIN PUBLIC KEY-----
         MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA02qzLnnCUeyttCwj68Q8
@@ -46,7 +46,7 @@ jobs:
           echo "DB=firecrawl-nuq-postgres-build:${SHA:0:8}" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: "775d907d4a689e69c559683d207a88a48acb2765"
+          ref: "b35390cf2d468856353c80561afaea6eac04ed41"
           persist-credentials: false
       - name: Build from exactly that commit
         run: |
@@ -70,6 +70,46 @@ jobs:
           grep -E 'domutils|^[^ ]+ ws ' out/api-node.txt
           wait=$(docker run --rm --user 0 --entrypoint sh "$DB" -c 'apt-get -o APT::Update::Error-Mode=any update -qq && apt-get -s dist-upgrade')
           n=$(grep -c '^Inst ' <<< "$wait" || true); echo "Debian updates waiting in the database image: $n"; test "$n" = 0
+      - name: Deep and slow pages in exactly this api image
+        run: |
+          cat > /tmp/hard-pages.cjs <<'JS'
+          // Runs inside the api image or container, as a process of its own beside the server: docker exec -i CONTAINER node - < hard-pages.cjs
+          // Shows that the fixes are in this image: a deep page no longer ends the process, and a slow page stops at the time limit.
+          // Prints no setting except whether the Go converter is switched on. Opens no connection. Exit: 0 fine, 1 a check failed, 139 the process crashed.
+          process.env.MARKDOWN_TIME_LIMIT_MS = "1000";
+          const root = process.env.APP_ROOT || "/app";
+          const rs = require(root + "/native");
+          const { config } = require(root + "/dist/src/config");
+          const { parseMarkdown } = require(root + "/dist/src/lib/html-to-markdown");
+          const quiet = new Proxy({}, { get: () => () => {} });
+          let bad = 0;
+          const check = (name, ok, more) => { console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${more}`); if (!ok) bad = 1; };
+          (async () => {
+            console.log(`converter in use: ${config.HTML_TO_MARKDOWN_SERVICE_URL ? "a service" : config.USE_GO_MARKDOWN_PARSER ? "Go" : "turndown"}`);
+            check("time limit setting", config.MARKDOWN_TIME_LIMIT_MS === 1000, config.MARKDOWN_TIME_LIMIT_MS);
+            for (const tag of ["<div>", "<template>"]) {
+              const html = "<html><body>" + tag.repeat(12000) + '<a href="/x">x</a>';
+              const t = Date.now();
+              const out = await rs.transformHtml({ html, url: "https://a.test/", includeTags: [], excludeTags: [], onlyMainContent: true });
+              await rs.extractLinks(html); await rs.extractMetadata(html);
+              check(`12,000 nested ${tag.slice(1, -1)}`, typeof out === "string", `${Date.now() - t} ms, process alive`);
+            }
+            await parseMarkdown("<p>first</p>", { logger: quiet });
+            const slow = "<blockquote>".repeat(480) + "<p>a</p>".repeat(3000);
+            for (const go of [false, true]) {
+              config.USE_GO_MARKDOWN_PARSER = go;
+              const t = Date.now();
+              const r = await parseMarkdown(slow, { logger: quiet }).catch(e => e);
+              const ms = Date.now() - t;
+              check(`slow page, ${go ? "Go" : "turndown"}`, r instanceof Error && r.code === "SCRAPE_TIMEOUT" && ms < 3000, `${r instanceof Error ? r.code : "a result"} after ${ms} ms`);
+              const n = await parseMarkdown("<h1>Title</h1><ul><li>one</li></ul>", { logger: quiet }).catch(e => String(e));
+              check(`normal page after it, ${go ? "Go" : "turndown"}`, /^(# Title|Title\n=+)\n\n[*-] +one$/.test(n.trim()), JSON.stringify(n));
+            }
+            console.log(bad ? "HARD PAGES FAILED" : "HARD PAGES OK");
+            process.exit(bad);
+          })().catch(e => { console.log("FAIL", String(e).slice(0, 200)); process.exit(1); });
+          JS
+          docker run --rm -i --network none --memory 2g --entrypoint node "$API" - < /tmp/hard-pages.cjs
       - name: Start Firecrawl with older images and make some jobs
         run: |
           sed 's/^FROM postgres:.*/FROM postgres:17.11/' apps/nuq-postgres/Dockerfile > /tmp/old.Dockerfile
@@ -115,6 +155,7 @@ jobs:
             test "$(docker exec "$D" psql -U postgres -Atqc "select count(*) from nuq.group_crawl")" -ge "$n"
             test "$(others)" = "$before"
             bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+            s0=$(docker inspect -f '{{.State.StartedAt}}' "$A"); docker exec -i "$A" node - < /tmp/hard-pages.cjs; test "$(docker inspect -f '{{.State.StartedAt}}' "$A")" = "$s0"
             # the visit script wants more than 20 log lines since the restart, and no failed package load
             l=$( { docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$A")" "$A" 2>&1 || true; } | awk 'NR<=25{n++} END{print n+0}'); echo "$i: log lines since the restart, counted up to 25: $l"; test "$l" -gt 20
             test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
