@@ -1083,6 +1083,11 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
               error.error instanceof ThirdPartyDataTermsRequiredError
             ) {
               throw error.error;
+            } else if (error.error instanceof ScrapeJobTimeoutError) {
+              // The page took too long to convert; it would with the next
+              // engine too. Stop the engines still racing.
+              snipeAbortController.abort();
+              throw error.error;
             } else if (error.error instanceof LLMRefusalError) {
               meta.logger.warn("LLM refusal encountered", {
                 error: error.error,

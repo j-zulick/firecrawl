@@ -23,6 +23,8 @@ import { extractData } from "./extractSmartScrape";
 import { generateCompletions } from "../transformers/llmExtract";
 import { checkForPromptInjection } from "./promptInjectionGuard";
 import { smartScrape } from "./smartScrape";
+import { parseMarkdown } from "../../../lib/html-to-markdown";
+import { ScrapeJobTimeoutError } from "../../../lib/error";
 import { JsonExtractionContentTooLargeError } from "../error";
 import { CostTracking } from "../../../lib/cost-tracking";
 
@@ -238,6 +240,63 @@ describe("extractData", () => {
         required: ["title"],
         additionalProperties: false,
       });
+    });
+  });
+
+  describe("pages that take too long to convert", () => {
+    const run = (pages: number) => {
+      (generateCompletions as Mock).mockReset();
+      (smartScrape as Mock).mockResolvedValueOnce({
+        scrapedPages: Array.from({ length: pages }, () => ({
+          html: "<p>page</p>",
+        })),
+      });
+      (generateCompletions as Mock)
+        .mockResolvedValueOnce({
+          extract: {
+            extractedData: null,
+            shouldUseSmartscrape: true,
+            smartscrape_prompt: "find the title",
+          },
+          totalUsage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+        })
+        .mockResolvedValue({ extract: { title: "t" } });
+      return extractData({
+        extractOptions: {
+          logger: noopLogger,
+          options: {
+            schema: {
+              type: "object",
+              properties: { title: { type: "string" } },
+            },
+          },
+          markdown: "page",
+          costTrackingOptions: {
+            costTracking: new CostTracking(),
+            metadata: {},
+          },
+          metadata: { teamId: "test-team" },
+        } as any,
+        urls: ["https://example.com"],
+        useAgent: true,
+        scrapeId: "test-scrape",
+        metadata: { teamId: "test-team", functionId: "performLLMExtract" },
+      });
+    };
+
+    it("leaves out the slow page, keeps the others and says so", async () => {
+      (parseMarkdown as Mock).mockRejectedValueOnce(
+        new ScrapeJobTimeoutError("too complex"),
+      );
+      const result = await run(3);
+      expect(result.extractedDataArray).toHaveLength(2);
+      expect(result.warning).toContain("1 of 3 pages took too long");
+    });
+
+    it("fails when no page is left", async () => {
+      const error = new ScrapeJobTimeoutError("too complex");
+      (parseMarkdown as Mock).mockRejectedValueOnce(error);
+      await expect(run(1)).rejects.toBe(error);
     });
   });
 });
