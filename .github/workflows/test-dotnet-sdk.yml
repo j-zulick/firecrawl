@@ -17,7 +17,7 @@ on:
 jobs:
   build-and-test:
     name: Build and Test
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04 # the fork has no Blacksmith runners
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
