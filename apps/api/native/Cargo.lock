@@ -671,6 +671,7 @@ version = "0.1.0"
 dependencies = [
  "anydoc",
  "chrono",
+ "html5ever",
  "kuchikiki",
  "lol_html",
  "napi",

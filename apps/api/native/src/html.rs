@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use std::sync::LazyLock;
 
-use kuchikiki::{iter::NodeEdge, parse_html, traits::TendrilSink, NodeRef};
+use kuchikiki::{iter::NodeEdge, NodeRef};
 use napi_derive::napi;
 use nodesig::{get_node_signature, SignatureMode};
 use regex::Regex;
@@ -15,7 +15,7 @@ static URL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r#"url\(['"]?([^'")]+)['"]?\)"#).expect("URL_REGEX is a valid static regex pattern")
 });
 
-use crate::utils::to_napi_err;
+use crate::{dom, utils::to_napi_err};
 
 fn _extract_base_href_from_document(
   document: &NodeRef,
@@ -45,7 +45,7 @@ fn _extract_base_href(
   html: &str,
   url: &str,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html);
+  let document = dom::parse(html);
   let url = Url::parse(url)?;
   _extract_base_href_from_document(&document, &url)
 }
@@ -101,7 +101,7 @@ pub async fn extract_links(html: Option<String>) -> napi::Result<Vec<String>> {
       None => return Ok(Vec::new()),
     };
 
-    let document = parse_html().one(html.as_str());
+    let document = dom::parse(&html);
     extract_links_from_document(&document).map_err(to_napi_err)
   })
   .await
@@ -154,7 +154,7 @@ macro_rules! insert_meta_property {
 fn _extract_metadata(
   html: &str,
 ) -> Result<HashMap<String, Value>, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html);
+  let document = dom::parse(html);
   extract_metadata_from_document(&document)
 }
 
@@ -445,8 +445,10 @@ struct ImageSource {
 fn _transform_html_inner(
   opts: TransformHtmlOptions,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(opts.html.as_ref());
-  Ok(transform_document(document, &opts)?.to_string())
+  let page = dom::parse(&opts.html);
+  // A variable of its own, so that it is dropped before `page`.
+  let cleaned = transform_document(page.clone(), &opts)?;
+  Ok(dom::to_html(&cleaned)?)
 }
 
 /// Clean an already-parsed document with the same rules as `transform_html`,
@@ -461,7 +463,7 @@ pub fn transform_document(
   )?)?;
 
   if !opts.include_tags.is_empty() {
-    let new_document = parse_html().one("<div></div>");
+    let new_document = dom::parse("<div></div>").clone();
     let root = new_document
       .select_first("div")
       .map_err(|_| "Failed to select root element")?;
@@ -723,7 +725,7 @@ pub async fn transform_html(opts: TransformHtmlOptions) -> napi::Result<String> 
 }
 
 fn _get_inner_json(html: &str) -> Result<String, ()> {
-  Ok(parse_html().one(html).select_first("body")?.text_contents())
+  Ok(dom::parse(html).select_first("body")?.text_contents())
 }
 
 /// Extract inner text content from HTML body.
@@ -766,7 +768,7 @@ fn _extract_attributes(
   html: &str,
   options: &ExtractAttributesOptions,
 ) -> Result<Vec<ExtractedAttributeResult>, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html);
+  let document = dom::parse(html);
   let mut results = Vec::new();
 
   for selector_config in &options.selectors {
@@ -832,7 +834,7 @@ fn _extract_images(
   html: &str,
   base_url: &str,
 ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-  let document = parse_html().one(html);
+  let document = dom::parse(html);
   let base_url = Url::parse(base_url)?;
   let base_href = _extract_base_href_from_document(&document, &base_url)?;
   let base_href_url = Url::parse(&base_href)?;
@@ -1095,4 +1097,68 @@ fn remove_skip_to_content_links(input: &str) -> String {
   }
 
   out
+}
+
+#[cfg(test)]
+mod deep_page_tests {
+  use super::*;
+
+  const URL: &str = "https://example.com/";
+
+  fn transform(html: &str, url: &str, include: &[&str], exclude: &[&str], main: bool) {
+    let result = _transform_html_inner(TransformHtmlOptions {
+      html: html.to_string(),
+      url: url.to_string(),
+      include_tags: include.iter().map(|x| x.to_string()).collect(),
+      exclude_tags: exclude.iter().map(|x| x.to_string()).collect(),
+      only_main_content: main,
+      omce_signatures: None,
+    });
+    let bad_input = url != URL || include.contains(&"::bad[") || exclude.contains(&"::bad[");
+    // A wrong selector in exclude_tags is ignored, as before.
+    assert_eq!(
+      result.is_err(),
+      bad_input && !exclude.contains(&"::bad["),
+      "{include:?} {exclude:?} {url}"
+    );
+  }
+
+  // A stack overflow ends the whole test run, so reaching the end is the check.
+  fn check(tag: &str, levels: usize) {
+    let html = format!("<html><body>{}<a href=\"/x\">x</a>", tag.repeat(levels));
+    std::thread::Builder::new()
+      .stack_size(2 << 20)
+      .spawn(move || {
+        transform(&html, URL, &[], &[], true);
+        transform(&html, URL, &["template", "div"], &[], false);
+        transform(&html, URL, &["::bad["], &[], true);
+        transform(&html, URL, &[], &["::bad["], true);
+        transform(&html, URL, &[], &["div", "template"], true);
+        transform(&html, "no address", &[], &[], true);
+        _extract_base_href(&html, URL).unwrap();
+        assert!(_extract_base_href(&html, "no address").is_err());
+        _extract_metadata(&html).unwrap();
+        _get_inner_json(&html).unwrap();
+        _extract_images(&html, URL).unwrap();
+        extract_links_from_document(&dom::parse(&html)).unwrap();
+      })
+      .unwrap()
+      .join()
+      .unwrap();
+  }
+
+  #[test]
+  fn deep_elements_end_no_process() {
+    check("<div>", 5_000);
+  }
+
+  #[test]
+  fn deep_templates_end_no_process() {
+    check("<template>", 12_000);
+  }
+
+  #[test]
+  fn deep_elements_with_templates_end_no_process() {
+    check("<div><template>", 12_000);
+  }
 }
