@@ -1,0 +1,136 @@
+# Builds the api image and the queue database image of one reviewed commit on a free GitHub runner and tests what the server
+# visit does: save the queue, prove the restore on a copy without network, put both new images on the old data, go back, and again.
+# Files of a run in a public repository can be downloaded by others. So nothing is kept unless UPLOAD is "yes", and then only as
+# one locked file for 7 days: its random password is locked with a public key whose other half never leaves the owner's machine.
+# Lives only on the branch build/visit-images; main stays as it is.
+name: Build the api and database images of one commit
+on:
+  push:
+    branches: [build/visit-images]
+permissions:
+  contents: read
+jobs:
+  images:
+    if: github.repository == 'j-zulick/firecrawl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash      # with pipefail
+    env:
+      SHA: "fd33d2945e95b105ed30725120212add5680ef70"
+      COMPOSE_PROJECT_NAME: fork-visit
+      COMPOSE_PROFILES: bundled-redis
+      COMPOSE_PARALLEL_LIMIT: 1
+      REDIS_URL: redis://redis:6379
+      POSTGRES_PASSWORD: disposable-ci-only
+      SMOKE_TIMEOUT: 90
+      UPLOAD: "no"       # "yes" only after the owner agreed to keep the locked file with this public run
+      PUBLIC_KEY: |
+        none
+    steps:
+      - name: The key is there, or nothing is to be uploaded
+        run: |
+          [ "$UPLOAD" = no ] || printf '%s' "$PUBLIC_KEY" | openssl pkey -pubin -noout
+          echo "API=firecrawl-api-build:${SHA:0:8}" >> "$GITHUB_ENV"
+          echo "DB=firecrawl-nuq-postgres-build:${SHA:0:8}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: "fd33d2945e95b105ed30725120212add5680ef70"
+          persist-credentials: false
+      - name: Build from exactly that commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          docker build -q --pull --no-cache -t "$DB" apps/nuq-postgres
+          docker compose --progress quiet build playwright-service
+          docker compose --progress quiet build --no-cache --pull --build-arg GIT_SHA="$SHA" api
+          docker tag "$COMPOSE_PROJECT_NAME-api:latest" "$API"
+          docker tag "$COMPOSE_PROJECT_NAME-playwright-service:latest" browser:test
+      - name: Write down what is inside each image
+        run: |
+          test "$(docker run --rm --network none --entrypoint cat "$API" /app/BUILD_SHA)" = "$SHA"
+          mkdir out
+          docker run --rm -i --network none --entrypoint node "$API" - < ops/list-packages.cjs > out/api-node.txt
+          docker run --rm --network none --entrypoint sh "$API" -c 'node --version; dpkg-query -W' > out/api-system.txt
+          docker run --rm --network none --entrypoint sh "$DB" -c 'postgres --version; dpkg-query -W; sha256sum /docker-entrypoint-initdb.d/*' > out/nuq-postgres-system.txt
+          for f in out/*-system.txt; do test "$(wc -l < $f)" -gt 50; done
+          bash ops/check-image-packages.sh out/api-node.txt apps/api/pnpm-lock.yaml
+          grep -E 'domutils|^[^ ]+ ws ' out/api-node.txt
+          wait=$(docker run --rm --user 0 --entrypoint sh "$DB" -c 'apt-get -o APT::Update::Error-Mode=any update -qq && apt-get -s dist-upgrade')
+          n=$(grep -c '^Inst ' <<< "$wait" || true); echo "Debian updates waiting in the database image: $n"; test "$n" = 0
+      - name: Start Firecrawl with older images and make some jobs
+        run: |
+          sed 's/^FROM postgres:.*/FROM postgres:17.11/' apps/nuq-postgres/Dockerfile > /tmp/old.Dockerfile
+          grep -qx 'FROM postgres:17.11' /tmp/old.Dockerfile
+          docker build -q --pull -t old-nuq-postgres -f /tmp/old.Dockerfile apps/nuq-postgres
+          printf 'FROM %s\nLABEL stand-in=old\n' "$API" | docker build -q -t old-api -       # same contents, other image: the order is under test here
+          for s in api nuq-postgres; do docker tag old-$s "$COMPOSE_PROJECT_NAME-$s:latest"; done
+          docker compose up --no-build --wait --wait-timeout 180
+          bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+      - name: Save the queue and prove the restore on a copy without network
+        run: |
+          D="$COMPOSE_PROJECT_NAME-nuq-postgres-1"
+          docker exec "$D" pg_dump -U postgres -d postgres -Fc --schema=nuq > /tmp/nuq.dump; ls -l /tmp/nuq.dump
+          docker run -d --name copy --network none --memory 512m -e POSTGRES_PASSWORD=x "$DB" postgres -c shared_buffers=64MB -c cron.launch_active_jobs=off >/dev/null
+          for _ in $(seq 60); do docker exec copy pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          docker exec copy createdb -U postgres -T template0 proof
+          docker exec -i copy pg_restore -U postgres -d proof --exit-on-error < /tmp/nuq.dump
+          docker exec copy pg_restore --version
+          for t in queue_scrape queue_scrape_backlog queue_crawl_finished group_crawl; do
+            a=$(docker exec -i copy pg_restore -f - -a -n nuq -t $t < /tmp/nuq.dump | awk '/^COPY /{c=1;next} /^\\\.$/{c=0} c{n++} END{print n+0}')
+            b=$(docker exec copy psql -U postgres -d proof -Atqc "select count(*) from nuq.$t"); echo "$t: $a in the file, $b restored"; test "$a" = "$b"
+          done
+          docker rm -fv copy >/dev/null
+      # The api ends by itself when its database goes away (run 53212964689). So it is restarted on purpose once the database answers.
+      - name: Both new images on the same data, back to the old ones, and again
+        run: |
+          D="$COMPOSE_PROJECT_NAME-nuq-postgres-1"; A="$COMPOSE_PROJECT_NAME-api-1"
+          docker tag "$DB" new-nuq-postgres; docker tag "$API" new-api
+          v=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$D"); n=$(docker exec "$D" psql -U postgres -Atqc "select count(*) from nuq.group_crawl")
+          others() { docker inspect -f '{{.Id}}' "$COMPOSE_PROJECT_NAME-playwright-service-1" "$COMPOSE_PROJECT_NAME-rabbitmq-1" "$COMPOSE_PROJECT_NAME-redis-1"; }
+          before=$(others)
+          for i in new old new; do
+            for s in api nuq-postgres; do docker tag $i-$s "$COMPOSE_PROJECT_NAME-$s:latest"; done
+            docker compose up -d --no-build nuq-postgres api 2>&1 | grep -v variable
+            for _ in $(seq 30); do sleep 5; [ "$(docker inspect -f '{{.State.Health.Status}}' "$D")" = healthy ] && break; done
+            docker restart -t 30 "$A" >/dev/null; sleep 20
+            for _ in $(seq 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$A")" = healthy ] && break; sleep 10; done
+            echo "$i: api $(docker inspect -f '{{.State.Health.Status}}, restarts {{.RestartCount}}' "$A")"
+            test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
+            test "$(docker inspect -f '{{.Image}}' "$D")" = "$(docker image inspect -f '{{.Id}}' $i-nuq-postgres)"
+            test "$(docker inspect -f '{{.Image}}' "$A")" = "$(docker image inspect -f '{{.Id}}' $i-api)"
+            test "$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$D")" = "$v"
+            test "$(docker exec "$D" psql -U postgres -Atqc "select count(*) from nuq.group_crawl")" -ge "$n"
+            test "$(others)" = "$before"
+            bash ops/selfhost-smoke.sh http://127.0.0.1:3002
+            # the visit script wants more than 20 log lines since the restart, and no failed package load
+            l=$(docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$A")" "$A" 2>&1 | head -25 | wc -l); echo "$i: log lines since the restart, counted up to 25: $l"; test "$l" -gt 20
+            test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
+          done
+          bash ops/check-runtime-images.sh "$API" browser:test "${COMPOSE_PROJECT_NAME}_backend"
+          docker compose down --volumes --remove-orphans
+          echo "CHANGE, UNDO AND CHANGE AGAIN OK"
+      - name: Save both images as one file
+        run: |
+          docker save "$API" "$DB" | gzip -6 > out/images.tar.gz
+          docker image inspect -f 'id {{.Id}} platform {{.Os}}/{{.Architecture}} bytes {{.Size}}' "$API" "$DB" | tee out/image.txt
+          (cd out && sha256sum api-node.txt api-system.txt image.txt images.tar.gz nuq-postgres-system.txt | tee SHA256SUMS)
+          ls -l out; df -h /
+      - name: Lock everything into one file
+        if: env.UPLOAD == 'yes'
+        run: |
+          umask 077; mkdir locked
+          printf '%s' "$PUBLIC_KEY" > public.pem; openssl rand -hex 32 > password
+          openssl pkeyutl -encrypt -pubin -inkey public.pem -pkeyopt rsa_padding_mode:oaep -in password -out locked/password.locked
+          tar -C out -cf - . | openssl enc -aes-256-ctr -pbkdf2 -iter 100000 -md sha256 -pass file:password -out locked/images.locked
+          rm -r password out
+          if tar -tf locked/images.locked >/dev/null 2>&1; then echo "the file is not locked"; exit 1; fi
+          sha256sum locked/*; ls -l locked
+      - if: env.UPLOAD == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: images
+          path: locked/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
