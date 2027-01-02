@@ -108,7 +108,7 @@ export async function parseMarkdown(
           stillRunning: converter.abandonedConversions(),
         });
         throw new ScrapeJobTimeoutError(
-          "The page took too long to convert to Markdown. Its HTML is too complex, so a longer timeout does not help. Request the html or rawHtml format instead, or choose a smaller part of the page with includeTags.",
+          "The page could not be converted to Markdown in time. Either its HTML is too complex, or the server is still busy with other such pages. A longer timeout does not help. Try again later, or request the html or rawHtml format instead.",
         );
       }
       return await postProcessMarkdown(markdownContent);
