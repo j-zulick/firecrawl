@@ -7,6 +7,7 @@ import { HTML_TO_MARKDOWN_PATH } from "../natives";
 import { convertHTMLToMarkdownWithHttpService } from "./html-to-markdown-client";
 import { postProcessMarkdown } from "@mendable/firecrawl-rs";
 import { ScrapeJobTimeoutError } from "./error";
+import { markdownTimeoutError, turndown } from "./turndown";
 
 class GoMarkdownConverter {
   private static instance: GoMarkdownConverter;
@@ -107,14 +108,12 @@ export async function parseMarkdown(
           limitMs: config.MARKDOWN_TIME_LIMIT_MS,
           stillRunning: converter.abandonedConversions(),
         });
-        throw new ScrapeJobTimeoutError(
-          "The page could not be converted to Markdown in time. Either its HTML is too complex, or the server is still busy with other such pages. A longer timeout does not help. Try again later, or request the html or rawHtml format instead.",
-        );
+        throw markdownTimeoutError();
       }
       return await postProcessMarkdown(markdownContent);
     }
   } catch (error) {
-    // Not to the fallback below: it would block the event loop on such a page.
+    // Not to the fallback below: such a page would be too slow there too.
     if (error instanceof ScrapeJobTimeoutError) {
       throw error;
     }
@@ -133,34 +132,17 @@ export async function parseMarkdown(
     }
   }
 
-  // Fallback to TurndownService if Go parser fails or is not enabled
-  var TurndownService = require("turndown");
-  var turndownPluginGfm = require("joplin-turndown-plugin-gfm");
-
-  const turndownService = new TurndownService();
-  turndownService.addRule("inlineLink", {
-    filter: function (node, options) {
-      return (
-        options.linkStyle === "inlined" &&
-        node.nodeName === "A" &&
-        node.getAttribute("href")
-      );
-    },
-    replacement: function (content, node) {
-      var href = node.getAttribute("href").trim();
-      var title = node.title ? ' "' + node.title + '"' : "";
-      return "[" + content.trim() + "](" + href + title + ")\n";
-    },
-  });
-  var gfm = turndownPluginGfm.gfm;
-  turndownService.use(gfm);
-
+  // Turndown, if the Go parser fails or is not enabled
   try {
-    let markdownContent = await turndownService.turndown(html);
-    markdownContent = await postProcessMarkdown(markdownContent);
-
-    return markdownContent;
+    return await postProcessMarkdown(await turndown(html));
   } catch (error) {
+    if (error instanceof ScrapeJobTimeoutError) {
+      contextLogger.warn("HTML to Markdown conversion over the time limit", {
+        htmlSize: html.length,
+        limitMs: config.MARKDOWN_TIME_LIMIT_MS,
+      });
+      throw error;
+    }
     contextLogger.error("Error converting HTML to Markdown", { error });
     return ""; // Optionally return an empty string or handle the error as needed
   }
