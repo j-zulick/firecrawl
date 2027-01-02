@@ -32,6 +32,7 @@ napi-derive = { version = "3", default-features = false, features = ["noop"] }
 # cleaning rules. Move it together with apps/api/native. The version is what
 # a published crate depends on, since crates.io does not take git sources.
 nodesig = { version = "1.0.0", git = "https://github.com/firecrawl/nodesig", rev = "b8ebc4a710810dbc36e189d9a0df87b877702b3c" }
+html5ever = "0.26.0"
 kuchikiki = "0.8.2"
 lol_html = "2.6.0"
 psl = "2.1.140"
