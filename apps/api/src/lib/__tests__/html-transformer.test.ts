@@ -558,4 +558,32 @@ describe("HTML Transformer", () => {
       expect(result).toContain("https://example.com/#q2");
     });
   });
+
+  // A stack overflow in the addon ends the process, so a crash shows up as a
+  // dead test run. Found with 60 KB pages, which any site can serve.
+  describe("deeply nested pages", () => {
+    const levels = 12000;
+    const options = (html: string): TransformHtmlOptions => ({
+      html,
+      url: "https://example.com",
+      includeTags: [],
+      excludeTags: [],
+      onlyMainContent: true,
+    });
+
+    it.each(["div", "blockquote"])(
+      "keeps the text inside nested %s",
+      async tag => {
+        const html = `<body>${`<${tag}>`.repeat(levels)}BOTTOM`;
+        expect(await transformHtml(options(html))).toContain("BOTTOM");
+      },
+    );
+
+    it("survives nested templates in every function", async () => {
+      const html = `<body><a href="https://example.com/a">a</a>${"<div><template>".repeat(levels)}`;
+      expect(await transformHtml(options(html))).toContain("<template>");
+      expect(await extractLinks(html)).toEqual(["https://example.com/a"]);
+      await extractMetadata(html);
+    });
+  });
 });

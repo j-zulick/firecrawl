@@ -10,6 +10,7 @@ pub use crate::utils::*;
 
 mod crawler;
 mod document;
+mod dom;
 mod engpicker;
 mod html;
 mod logging;
