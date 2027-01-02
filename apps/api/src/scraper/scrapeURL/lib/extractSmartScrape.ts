@@ -11,6 +11,7 @@ import {
   createPromptInjectionGuardLimiter,
 } from "./promptInjectionGuard";
 import { parseMarkdown } from "../../../lib/html-to-markdown";
+import { ScrapeJobTimeoutError } from "../../../lib/error";
 import { getModel } from "../../../lib/generic-ai";
 import { TokenUsage } from "../../../controllers/v1/types";
 import type { SmartScrapeResult } from "./smartScrape";
@@ -264,6 +265,30 @@ function unwrapRootArray(schema: any, extract: any): any {
   return extract;
 }
 
+/** Converts all pages; one that takes too long doesn't lose the others. */
+async function convertPages(
+  htmls: string[],
+  context: { logger: Logger; requestId?: string },
+): Promise<{ markdowns: string[]; leftOut: number }> {
+  let timeout: ScrapeJobTimeoutError | undefined;
+  const markdowns = (
+    await Promise.all(
+      htmls.map(async html => {
+        try {
+          return await parseMarkdown(html, context);
+        } catch (error) {
+          if (!(error instanceof ScrapeJobTimeoutError)) throw error;
+          timeout = error;
+          return undefined;
+        }
+      }),
+    )
+  ).filter(markdown => markdown !== undefined);
+
+  if (timeout && markdowns.length === 0) throw timeout;
+  return { markdowns, leftOut: htmls.length - markdowns.length };
+}
+
 export async function extractData({
   extractOptions,
   urls,
@@ -511,15 +536,15 @@ export async function extractData({
       const htmls = scrapedPages.flat().map(page => page.html);
       // console.log("htmls", htmls);
       const requestId = extractId || scrapeId;
-      const markdowns = await Promise.all(
-        htmls.map(
-          async html =>
-            await parseMarkdown(html, {
-              logger,
-              requestId,
-            }),
-        ),
-      );
+      const { markdowns, leftOut } = await convertPages(htmls, {
+        logger,
+        requestId,
+      });
+      if (leftOut > 0) {
+        warning =
+          `${leftOut} of ${htmls.length} pages took too long to convert and were left out of the JSON extraction.` +
+          (warning ? " " + warning : "");
+      }
       // console.log("markdowns", markdowns);
       // Shared so the per-page scans below stay within one guard's
       // concurrency limit instead of each bursting its own.

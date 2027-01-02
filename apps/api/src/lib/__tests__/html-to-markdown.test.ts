@@ -1,3 +1,12 @@
+import { existsSync } from "fs";
+import { stat } from "fs/promises";
+import { config } from "../../config";
+import { HTML_TO_MARKDOWN_PATH } from "../../natives";
+import {
+  deserializeTransportableError,
+  serializeTransportableError,
+} from "../error-serde";
+import { ScrapeJobTimeoutError } from "../error";
 import { parseMarkdown } from "../html-to-markdown";
 
 describe("parseMarkdown", () => {
@@ -48,3 +57,83 @@ describe("parseMarkdown", () => {
     }
   });
 });
+
+describe.skipIf(!existsSync(HTML_TO_MARKDOWN_PATH))(
+  "time limit of the Go parser",
+  () => {
+    const before = {
+      USE_GO_MARKDOWN_PARSER: config.USE_GO_MARKDOWN_PARSER,
+      MARKDOWN_TIME_LIMIT_MS: config.MARKDOWN_TIME_LIMIT_MS,
+    };
+    beforeEach(() => {
+      config.USE_GO_MARKDOWN_PARSER = true;
+      config.MARKDOWN_TIME_LIMIT_MS = 100;
+    });
+    afterAll(() => {
+      Object.assign(config, before);
+    });
+
+    // Parsing grows with the square of the number of tags: about 20 s.
+    const slowToParse =
+      Array.from({ length: 16000 }, (_, i) => `<body a${i}=1>`).join("") +
+      "<p>end</p>";
+    // Quick to parse, slow after it, where nothing can stop it: some seconds.
+    const slowAfterParsing =
+      "<blockquote>".repeat(300) + "<p>a</p>".repeat(1500);
+
+    const errorOf = async (html: string) => {
+      const start = Date.now();
+      const error = await parseMarkdown(html).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      return { error, ms: Date.now() - start };
+    };
+    const normal = async () => {
+      config.MARKDOWN_TIME_LIMIT_MS = 5000;
+      return parseMarkdown("<p>normal</p>");
+    };
+
+    it("stops with a time-out error and does not use the fallback", async () => {
+      const { error, ms } = await errorOf(slowToParse);
+      expect(error).toBeInstanceOf(ScrapeJobTimeoutError);
+      expect((error as Error).message).toContain("too complex");
+      expect(ms).toBeLessThan(1500);
+
+      const revived = deserializeTransportableError(
+        serializeTransportableError(error as ScrapeJobTimeoutError),
+      );
+      expect(revived).toBeInstanceOf(ScrapeJobTimeoutError);
+      expect(revived!.message).toBe((error as Error).message);
+    });
+
+    it("frees the worker threads for other work", async () => {
+      await Promise.all(Array.from({ length: 8 }, () => errorOf(slowToParse)));
+      const start = Date.now();
+      await stat(HTML_TO_MARKDOWN_PATH);
+      expect(await normal()).toBe("normal");
+      expect(Date.now() - start).toBeLessThan(1000);
+    });
+
+    it("refuses pages while too many old ones run, then works again", async () => {
+      config.MARKDOWN_TIME_LIMIT_MS = 300;
+      const results = await Promise.all(
+        Array.from({ length: 16 }, () => errorOf(slowAfterParsing)),
+      );
+      for (const { error } of results) {
+        expect(error).toBeInstanceOf(ScrapeJobTimeoutError);
+      }
+      await expect(normal()).rejects.toBeInstanceOf(ScrapeJobTimeoutError);
+
+      await vi.waitFor(async () => expect(await normal()).toBe("normal"), {
+        timeout: 90_000,
+        interval: 250,
+      });
+    });
+
+    it("keeps the empty result of a page nested too deep", async () => {
+      config.MARKDOWN_TIME_LIMIT_MS = 5000;
+      expect(await parseMarkdown("<div>".repeat(600) + "x")).toBe("");
+    });
+  },
+);

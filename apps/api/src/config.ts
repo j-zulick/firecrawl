@@ -790,6 +790,12 @@ const configSchema = z.object({
   MAX_RAM: z.coerce.number().default(0.8),
   SYS_INFO_MAX_CACHE_DURATION: z.coerce.number().default(150),
   USE_GO_MARKDOWN_PARSER: z.stringbool().optional(),
+  MARKDOWN_TIME_LIMIT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(600000)
+    .default(20000),
 
   SENTRY_ENVIRONMENT: z.string().default("production"),
 

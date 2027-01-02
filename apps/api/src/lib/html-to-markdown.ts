@@ -6,12 +6,12 @@ import { stat } from "fs/promises";
 import { HTML_TO_MARKDOWN_PATH } from "../natives";
 import { convertHTMLToMarkdownWithHttpService } from "./html-to-markdown-client";
 import { postProcessMarkdown } from "@mendable/firecrawl-rs";
-
-// TODO: add a timeout to the Go parser
+import { ScrapeJobTimeoutError } from "./error";
 
 class GoMarkdownConverter {
   private static instance: GoMarkdownConverter;
   private convert: any;
+  private abandoned: any;
   private free: any;
 
   private constructor() {
@@ -21,7 +21,9 @@ class GoMarkdownConverter {
     const freedResultString = koffi.disposable(cstn, "string", this.free);
     this.convert = lib.func("ConvertHTMLToMarkdown", freedResultString, [
       "string",
+      "int",
     ]);
+    this.abandoned = lib.func("AbandonedConversions", "int", []);
   }
 
   public static async getInstance(): Promise<GoMarkdownConverter> {
@@ -36,9 +38,13 @@ class GoMarkdownConverter {
     return GoMarkdownConverter.instance;
   }
 
-  public async convertHTMLToMarkdown(html: string): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      this.convert.async(html, (err: Error, res: string) => {
+  /** null: over the time limit, or too many earlier pages over it still run. */
+  public async convertHTMLToMarkdown(
+    html: string,
+    limitMs: number,
+  ): Promise<string | null> {
+    return new Promise<string | null>((resolve, reject) => {
+      this.convert.async(html, limitMs, (err: Error, res: string | null) => {
         if (err) {
           reject(err);
         } else {
@@ -46,6 +52,11 @@ class GoMarkdownConverter {
         }
       });
     });
+  }
+
+  /** Conversions over the time limit that are still running. */
+  public abandonedConversions(): number {
+    return this.abandoned();
   }
 }
 
@@ -86,11 +97,27 @@ export async function parseMarkdown(
   try {
     if (config.USE_GO_MARKDOWN_PARSER) {
       const converter = await GoMarkdownConverter.getInstance();
-      let markdownContent = await converter.convertHTMLToMarkdown(html);
-      markdownContent = await postProcessMarkdown(markdownContent);
-      return markdownContent;
+      const markdownContent = await converter.convertHTMLToMarkdown(
+        html,
+        config.MARKDOWN_TIME_LIMIT_MS,
+      );
+      if (markdownContent === null) {
+        contextLogger.warn("HTML to Markdown conversion over the time limit", {
+          htmlSize: html.length,
+          limitMs: config.MARKDOWN_TIME_LIMIT_MS,
+          stillRunning: converter.abandonedConversions(),
+        });
+        throw new ScrapeJobTimeoutError(
+          "The page could not be converted to Markdown in time. Either its HTML is too complex, or the server is still busy with other such pages. A longer timeout does not help. Try again later, or request the html or rawHtml format instead.",
+        );
+      }
+      return await postProcessMarkdown(markdownContent);
     }
   } catch (error) {
+    // Not to the fallback below: it would block the event loop on such a page.
+    if (error instanceof ScrapeJobTimeoutError) {
+      throw error;
+    }
     if (
       !(error instanceof Error) ||
       error.message !== "Go shared library not found"
