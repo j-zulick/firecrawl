@@ -25,9 +25,19 @@ jobs:
       REDIS_URL: redis://redis:6379
       POSTGRES_PASSWORD: disposable-ci-only
       SMOKE_TIMEOUT: 90
-      UPLOAD: "no"       # "yes" only after the owner agreed to keep the locked file with this public run
+      UPLOAD: "yes"       # "yes" only after the owner agreed to keep the locked file with this public run
       PUBLIC_KEY: |
-        none
+        -----BEGIN PUBLIC KEY-----
+        MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA02qzLnnCUeyttCwj68Q8
+        gK5c9qo2Tgja/jHNZhrsYHf3PVK1h/nzogpyyuPjgiL/oCbYh9dx9lyzJVi2x2KI
+        u9m117AXHYRKRLH+fSO5QlE47xovMh9s5XJmKva5f87XRKZkJsO8epuoEEUrO+R9
+        t5otTSlYuxbNGsm/RO7v6/+ljQBNDEHkinyFKgBWwJCIAObf08b4TY69l0agpiPY
+        CAv+WgrCQmCM5QV0YTNlKnctuFQ0A1iRGCbd+xX+R8S2ffRiMaTUHe8le59WBqPc
+        cLXacUTcIfv4x7tbb/Uap3iTv20t7D0b1V9wRs/VRXY/AI8HhzSlqUatc+yFKNEs
+        W/kPd5lY2YgrzPi3ARZ/00Jr0gbOo+IKN1EwIWhm1cQaa58kNeLQT3alXWgrsY+x
+        LCwnZOsYsJkbdzPTH9EmhAZY3NIy7OpRX40rb2iLW3QlFLBtDNSq3uYzHcEeR3iB
+        W0C8gekvCA+0/B/D7cnVcEVmp9DlC8Ukhvqd1kTcZnFbAgMBAAE=
+        -----END PUBLIC KEY-----
     steps:
       - name: The key is there, or nothing is to be uploaded
         run: |
