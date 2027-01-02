@@ -18,7 +18,7 @@ jobs:
       run:
         shell: bash      # with pipefail
     env:
-      SHA: "fd33d2945e95b105ed30725120212add5680ef70"
+      SHA: "3d1ce0e8121865fc28aa79b69bf3addc6e84ba86"
       COMPOSE_PROJECT_NAME: fork-visit
       COMPOSE_PROFILES: bundled-redis
       COMPOSE_PARALLEL_LIMIT: 1
@@ -36,7 +36,7 @@ jobs:
           echo "DB=firecrawl-nuq-postgres-build:${SHA:0:8}" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: "fd33d2945e95b105ed30725120212add5680ef70"
+          ref: "3d1ce0e8121865fc28aa79b69bf3addc6e84ba86"
           persist-credentials: false
       - name: Build from exactly that commit
         run: |
@@ -104,7 +104,7 @@ jobs:
             test "$(others)" = "$before"
             bash ops/selfhost-smoke.sh http://127.0.0.1:3002
             # the visit script wants more than 20 log lines since the restart, and no failed package load
-            l=$(docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$A")" "$A" 2>&1 | head -25 | wc -l); echo "$i: log lines since the restart, counted up to 25: $l"; test "$l" -gt 20
+            l=$( { docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$A")" "$A" 2>&1 || true; } | awk 'NR<=25{n++} END{print n+0}'); echo "$i: log lines since the restart, counted up to 25: $l"; test "$l" -gt 20
             test "$(docker inspect -f '{{.RestartCount}}' "$A")" = 0
           done
           bash ops/check-runtime-images.sh "$API" browser:test "${COMPOSE_PROJECT_NAME}_backend"
