@@ -18,7 +18,7 @@ jobs:
       run:
         shell: bash      # with pipefail
     env:
-      SHA: "3d1ce0e8121865fc28aa79b69bf3addc6e84ba86"
+      SHA: "775d907d4a689e69c559683d207a88a48acb2765"
       COMPOSE_PROJECT_NAME: fork-visit
       COMPOSE_PROFILES: bundled-redis
       COMPOSE_PARALLEL_LIMIT: 1
@@ -36,7 +36,7 @@ jobs:
           echo "DB=firecrawl-nuq-postgres-build:${SHA:0:8}" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: "3d1ce0e8121865fc28aa79b69bf3addc6e84ba86"
+          ref: "775d907d4a689e69c559683d207a88a48acb2765"
           persist-credentials: false
       - name: Build from exactly that commit
         run: |
@@ -53,6 +53,8 @@ jobs:
           docker run --rm -i --network none --entrypoint node "$API" - < ops/list-packages.cjs > out/api-node.txt
           docker run --rm --network none --entrypoint sh "$API" -c 'node --version; dpkg-query -W' > out/api-system.txt
           docker run --rm --network none --entrypoint sh "$DB" -c 'postgres --version; dpkg-query -W; sha256sum /docker-entrypoint-initdb.d/*' > out/nuq-postgres-system.txt
+          g=$(docker run --rm --network none --entrypoint grep "$API" -aom1 'go1\.[0-9]*\.[0-9]*' /app/sharedLibs/go-html-to-md/libhtml-to-markdown.so | sort -u | sed -n 1p); echo "Markdown library built with $g"
+          test "$(printf '%s\n' go1.26.12 "$g" | sort -V | sed -n 1p)" = go1.26.12      # older ones have known faults
           for f in out/*-system.txt; do test "$(wc -l < $f)" -gt 50; done
           bash ops/check-image-packages.sh out/api-node.txt apps/api/pnpm-lock.yaml
           grep -E 'domutils|^[^ ]+ ws ' out/api-node.txt
