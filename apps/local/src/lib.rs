@@ -10,6 +10,9 @@
 
 #![allow(dead_code)]
 
+#[cfg_attr(not(vendored_native), path = "../../api/native/src/dom.rs")]
+#[cfg_attr(vendored_native, path = "native/dom.rs")]
+mod dom;
 #[cfg_attr(not(vendored_native), path = "../../api/native/src/utils.rs")]
 #[cfg_attr(vendored_native, path = "native/utils.rs")]
 mod utils;
