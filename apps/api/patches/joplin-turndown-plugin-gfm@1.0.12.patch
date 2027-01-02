@@ -1,0 +1,38 @@
+diff --git a/lib/turndown-plugin-gfm.cjs.js b/lib/turndown-plugin-gfm.cjs.js
+index aa630855193a3f23b4dcd9e5d28b1653f7954fd4..7100a727fc93efea12449ae1f97db89bd3c1d42a 100755
+--- a/lib/turndown-plugin-gfm.cjs.js
++++ b/lib/turndown-plugin-gfm.cjs.js
+@@ -167,8 +167,21 @@ function nodeContainsTable(node) {
+ 
+ // Various conditions under which a table should be skipped - i.e. each cell
+ // will be rendered one after the other as if they were paragraphs.
++// The rules ask this for every cell. The tree does not change meanwhile, so the
++// answer is kept per table instead of walking the whole table each time.
++const skippedTables = new WeakMap();
++
+ function tableShouldBeSkipped(tableNode) {
+   if (!tableNode) return true;
++  let skipped = skippedTables.get(tableNode);
++  if (skipped === undefined) {
++    skipped = findIfTableShouldBeSkipped(tableNode);
++    skippedTables.set(tableNode, skipped);
++  }
++  return skipped;
++}
++
++function findIfTableShouldBeSkipped(tableNode) {
+   if (!tableNode.rows) return true;
+   if (tableNode.rows.length === 1 && tableNode.rows[0].childNodes.length <= 1) return true; // Table with only one cell
+   if (nodeContainsTable(tableNode)) return true;
+@@ -194,8 +207,9 @@ function handleColSpan(content, node, emptyChar) {
+ 
+ function tableColCount(node) {
+   let maxColCount = 0;
+-  for (let i = 0; i < node.rows.length; i++) {
+-    const row = node.rows[i];
++  const rows = node.rows; // Every read builds the list again.
++  for (let i = 0; i < rows.length; i++) {
++    const row = rows[i];
+     const colCount = row.childNodes.length;
+     if (colCount > maxColCount) maxColCount = colCount;
+   }

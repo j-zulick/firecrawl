@@ -139,6 +139,7 @@ overrides:
   "semver@>=7.0.0 <7.8.6": "7.8.6"
 patchedDependencies:
   "domutils@4.1.2": "patches/domutils@4.1.2.patch"
+  joplin-turndown-plugin-gfm@1.0.12: patches/joplin-turndown-plugin-gfm@1.0.12.patch
   "node-fetch@2.7.0": "patches/node-fetch@2.7.0.patch"
 allowBuilds:
   "@mendable/firecrawl-rs": true
