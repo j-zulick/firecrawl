@@ -16,6 +16,8 @@ class GoMarkdownConverter {
   private free: any;
 
   private constructor() {
+    // koffi refuses more calls at once than this; the default is 64.
+    koffi.config({ max_async_calls: 256 });
     const lib = koffi.load(HTML_TO_MARKDOWN_PATH);
     this.free = lib.func("FreeCString", "void", ["string"]);
     const cstn = "CString:" + crypto.randomUUID();
@@ -137,7 +139,8 @@ export async function parseMarkdown(
     return await postProcessMarkdown(await turndown(html));
   } catch (error) {
     if (error instanceof ScrapeJobTimeoutError) {
-      contextLogger.warn("HTML to Markdown conversion over the time limit", {
+      contextLogger.warn("HTML to Markdown conversion given up", {
+        reason: error.cause,
         htmlSize: html.length,
         limitMs: config.MARKDOWN_TIME_LIMIT_MS,
       });

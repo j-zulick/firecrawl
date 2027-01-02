@@ -72,6 +72,26 @@ describe("turndown in its own thread", () => {
     expect((await settled("<p>next</p>")).result).toBe("next");
   });
 
+  it("limits the size of all waiting pages together", async () => {
+    config.MARKDOWN_TIME_LIMIT_MS = 200;
+    const big = "a".repeat(150_000_000);
+    // Twice: pages that are done must not be counted any more.
+    for (let round = 0; round < 2; round++) {
+      const slowPages = Array.from({ length: 5 }, () => settled(slow));
+      const first = settled(big);
+      const second = await settled(big);
+      expect(second.ms).toBeLessThan(100);
+      expect(second.result).toMatchObject({ cause: "too many pages waiting" });
+      expect((await first).result).toMatchObject({
+        cause: "waited too long for its turn",
+      });
+      expect((await slowPages[0]).result).toMatchObject({
+        cause: "over the time limit",
+      });
+      await Promise.all(slowPages);
+    }
+  });
+
   it("survives a page nested too deep for turndown", async () => {
     config.MARKDOWN_TIME_LIMIT_MS = 20_000;
     expect(await parseMarkdown("<div>".repeat(12000) + "x")).toBe("");

@@ -155,6 +155,17 @@ describe.skipIf(!existsSync(HTML_TO_MARKDOWN_PATH))(
       });
     });
 
+    it("takes 200 pages at once without the fallback", async () => {
+      config.MARKDOWN_TIME_LIMIT_MS = 20_000;
+      const results = await Promise.all(
+        Array.from({ length: 200 }, (_, i) =>
+          parseMarkdown(`<ul><li>${i}</li></ul>`),
+        ),
+      );
+      // Turndown writes "*   0".
+      expect(results).toEqual(results.map((_, i) => `- ${i}`));
+    });
+
     it("keeps the empty result of a page nested too deep", async () => {
       config.MARKDOWN_TIME_LIMIT_MS = 5000;
       expect(await parseMarkdown("<div>".repeat(600) + "x")).toBe("");

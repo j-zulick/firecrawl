@@ -7,6 +7,8 @@ import { ScrapeJobTimeoutError } from "./error";
 // thread of its own: one per process, as only one page at a time was converted
 // before too. All processes share the container's memory and CPUs.
 const MAX_WAITING = 200;
+// All waiting pages together, in characters.
+const MAX_WAITING_SIZE = 200_000_000;
 const MEMORY_LIMIT_MB = 512;
 
 // Plain JavaScript, so that it runs the same from source and from dist.
@@ -53,10 +55,15 @@ type Page = {
   reject: (error: Error) => void;
 };
 
-export function markdownTimeoutError(): ScrapeJobTimeoutError {
-  return new ScrapeJobTimeoutError(
+/** The reason is for the log only. */
+export function markdownTimeoutError(
+  reason = "over the time limit",
+): ScrapeJobTimeoutError {
+  const error = new ScrapeJobTimeoutError(
     "The page could not be converted to Markdown in time. Either its HTML is too complex, or the server is still busy with other such pages. A longer timeout does not help. Try again later, or request the html or rawHtml format instead.",
   );
+  error.cause = reason;
+  return error;
 }
 
 let worker: Worker | undefined;
@@ -64,6 +71,7 @@ let stopping = false;
 let current: Page | undefined;
 let lastId = 0;
 const waiting: Page[] = [];
+let waitingSize = 0;
 
 /**
  * Converts a page in the turndown thread. Rejects with ScrapeJobTimeoutError
@@ -72,16 +80,21 @@ const waiting: Page[] = [];
  */
 export function turndown(html: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (waiting.length >= MAX_WAITING) {
-      reject(markdownTimeoutError());
+    if (
+      waiting.length >= MAX_WAITING ||
+      (waiting.length > 0 && waitingSize + html.length > MAX_WAITING_SIZE)
+    ) {
+      reject(markdownTimeoutError("too many pages waiting"));
       return;
     }
     const page: Page = { id: ++lastId, html, resolve, reject };
     page.timer = setTimeout(() => {
       waiting.splice(waiting.indexOf(page), 1);
-      reject(markdownTimeoutError());
+      waitingSize -= html.length;
+      reject(markdownTimeoutError("waited too long for its turn"));
     }, config.MARKDOWN_TIME_LIMIT_MS * 3);
     waiting.push(page);
+    waitingSize += html.length;
     convertNext();
   });
 }
@@ -95,6 +108,7 @@ function convertNext() {
     return;
   }
   clearTimeout(page.timer);
+  waitingSize -= page.html.length;
   current = page;
 
   try {
@@ -102,6 +116,7 @@ function convertNext() {
     worker.ref();
     worker.postMessage({ id: page.id, html: page.html });
   } catch (error) {
+    void worker?.terminate();
     worker = undefined;
     settle(error as Error);
     return;
@@ -141,7 +156,7 @@ function startWorker(): Worker {
     worker = undefined;
     settle(
       (error as NodeJS.ErrnoException).code === "ERR_WORKER_OUT_OF_MEMORY"
-        ? markdownTimeoutError()
+        ? markdownTimeoutError("out of memory")
         : error,
     );
   };
