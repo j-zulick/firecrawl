@@ -58,6 +58,30 @@ describe("parseMarkdown", () => {
   });
 });
 
+describe("large tables without the Go parser", () => {
+  const before = config.USE_GO_MARKDOWN_PARSER;
+  beforeAll(() => {
+    config.USE_GO_MARKDOWN_PARSER = false;
+  });
+  afterAll(() => {
+    config.USE_GO_MARKDOWN_PARSER = before;
+  });
+
+  // Took over a minute and blocked the event loop: every cell walked the whole
+  // table. See patches/joplin-turndown-plugin-gfm@1.0.12.patch.
+  it("converts 5,000 rows quickly", async () => {
+    const rows = Array.from(
+      { length: 5000 },
+      (_, i) => `<tr><td>a${i}</td><td>b${i}</td></tr>`,
+    ).join("");
+    const start = Date.now();
+    const markdown = await parseMarkdown(`<table>${rows}</table>`);
+    expect(Date.now() - start).toBeLessThan(3000);
+    expect(markdown.split("\n")).toHaveLength(5002);
+    expect(markdown).toContain("| a4999 | b4999 |");
+  });
+});
+
 describe.skipIf(!existsSync(HTML_TO_MARKDOWN_PATH))(
   "time limit of the Go parser",
   () => {

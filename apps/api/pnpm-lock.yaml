@@ -66,6 +66,7 @@ overrides:
 
 patchedDependencies:
   domutils@4.1.2: fc803f16a69800641b3ee1d58ec373218c62288004691f3643d879d514be209f
+  joplin-turndown-plugin-gfm@1.0.12: ef081a9ecc96c8a8c2188b008e21e8a8508d1c1eb622fd8112ed4ca30ed9d98f
   node-fetch@2.7.0: cf2058381802eaf328e1cb26b185762ba41e2157a5545e7ed9bba56b7de0c49b
 
 importers:
@@ -233,7 +234,7 @@ importers:
         version: 2.2.0
       joplin-turndown-plugin-gfm:
         specifier: ^1.0.12
-        version: 1.0.12
+        version: 1.0.12(patch_hash=ef081a9ecc96c8a8c2188b008e21e8a8508d1c1eb622fd8112ed4ca30ed9d98f)
       jose:
         specifier: ^6.2.12
         version: 6.2.12
@@ -7627,7 +7628,7 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  joplin-turndown-plugin-gfm@1.0.12: {}
+  joplin-turndown-plugin-gfm@1.0.12(patch_hash=ef081a9ecc96c8a8c2188b008e21e8a8508d1c1eb622fd8112ed4ca30ed9d98f): {}
 
   jose@6.2.12: {}
 
